@@ -400,16 +400,20 @@ struct KnotTableEntry
     // Prime knot: its index in the knot table (knottable.h), otherwise -1.
     int tableIndex = -1;
 
-    // Composite knot: the table indices of its two summands.
+    // Composite knot: the table indices of its summands (two or more).
     QVector<int> summands;
 };
 
-// Every prime knot with up to 13 crossings (the knot table) and every
-// composite knot with at most 8 crossings whose Alexander polynomial equals
-// `polynomial` (mirror images not distinguished), sorted by crossing number.
-// Empty if `polynomial` is not valid or nothing matches.
+// Every prime knot with up to 13 crossings (the knot table) whose Alexander
+// polynomial equals `polynomial`, and every connected sum of them whose
+// polynomial (the product) does and whose summands have at most
+// `maxCrossings` crossings in all. Summands with Alexander polynomial 1 are
+// left out of the sums (they would fit every knot). Mirror images are not
+// distinguished; sorted by crossing number. Empty if `polynomial` is not
+// valid or nothing matches.
 QVector<KnotTableEntry> knotsWithAlexanderPolynomial(
-    const AlexanderPolynomial &polynomial);
+    const AlexanderPolynomial &polynomial,
+    int maxCrossings = 26);
 
 // One line for the classification panel, e.g.
 // "Probably the figure-eight knot (4₁)". A valid Jones polynomial is used
@@ -419,6 +423,102 @@ QVector<KnotTableEntry> knotsWithAlexanderPolynomial(
 QString identifyKnot(
     const AlexanderPolynomial &polynomial,
     const JonesPolynomial &jones = JonesPolynomial());
+
+/*
+ * Prime decomposition (knotmath.cpp, PRIME DECOMPOSITION): a projection is
+ * simplified by Reidemeister I and II moves and cut wherever a circle meets
+ * it in two points only. The knotted pieces are the factors of a connected
+ * sum; some can be proved prime from their diagrams.
+ */
+
+// How a piece was proved to be a prime knot.
+enum class PrimeProof
+{
+    None,
+
+    // a reduced alternating diagram that cannot be cut (Menasco 1984)
+    Alternating,
+
+    // a diagram whose crossings all have the same sign and that cannot be
+    // cut (Ozawa 2002, positive diagrams, and their mirror images)
+    Positive
+};
+
+// How the curve was proved to be the unknot.
+enum class UnknotProof
+{
+    None,
+
+    // Reidemeister I and II moves remove every crossing
+    Untangled,
+
+    // what the moves leave is a descending (or ascending) diagram
+    Descending,
+
+    // V = 1 on a diagram with at most 24 crossings (no other knot with up
+    // to 24 crossings has V = 1: Tuzun and Sikora)
+    JonesOne
+};
+
+struct KnotFactor
+{
+    AlexanderPolynomial alexander;
+
+    // not valid when the piece has too many crossings for the state sum
+    JonesPolynomial jones;
+
+    // crossings of the piece's simplified diagram
+    int crossings = 0;
+
+    // false: Alexander polynomial 1 and no Jones polynomial, so the piece
+    // may be the unknot
+    bool knotted = true;
+
+    PrimeProof prime = PrimeProof::None;
+};
+
+struct KnotDecomposition
+{
+    bool valid = false;
+
+    UnknotProof unknot = UnknotProof::None;
+
+    // crossings of the projection the pieces were cut from
+    int diagramCrossings = -1;
+
+    // The pieces that are not the unknot. Two knotted ones prove that the
+    // knot is composite.
+    QVector<KnotFactor> factors;
+
+    int knottedCount() const;
+};
+
+// The polynomials and the prime decomposition of a closed curve, from one
+// set of projections (as computeAlexanderPolynomial and
+// computeJonesPolynomial). A diagram too large for the Jones polynomial
+// whose pieces are not gets the product of the pieces' polynomials.
+struct KnotAnalysis
+{
+    AlexanderPolynomial alexander;
+    JonesPolynomial jones;
+    KnotDecomposition decomposition;
+
+    // `jones` is the product of the pieces' polynomials
+    bool jonesFromPieces = false;
+};
+
+KnotAnalysis analyseKnot(
+    const QVector<Vec3> &curve,
+    int jonesLimit = 18);
+
+// identifyKnot() with what the diagrams prove: the unknot, a composite knot
+// and its factors, a prime knot (whose name is certain when it has at most
+// 13 crossings and only one table knot fits). Without a valid
+// `decomposition` the same as identifyKnot(polynomial, jones).
+QString identifyKnot(
+    const AlexanderPolynomial &polynomial,
+    const JonesPolynomial &jones,
+    const KnotDecomposition &decomposition);
 
 QString normalizedAlexanderPolynomialForPreset(Preset preset);
 

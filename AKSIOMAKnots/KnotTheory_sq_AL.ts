@@ -77,6 +77,17 @@
     </message>
 </context>
 <context>
+    <name>Aksioma::Renderer</name>
+    <message>
+        <source>%1 FPS  %2 ms</source>
+        <translation>%1 FPS  %2 ms</translation>
+    </message>
+    <message>
+        <source>Idle</source>
+        <translation>Në pushim</translation>
+    </message>
+</context>
+<context>
     <name>AppSettings</name>
     <message>
         <source>AKSIOMA knot file</source>
@@ -547,14 +558,6 @@ Bëjeni të kryqëzohet me vetveten për të lidhur një nyjë.</translation>
 <context>
     <name>KnotGLWidget</name>
     <message>
-        <source>%1 FPS  %2 ms</source>
-        <translation>%1 FPS  %2 ms</translation>
-    </message>
-    <message>
-        <source>Idle</source>
-        <translation>Në pushim</translation>
-    </message>
-    <message>
         <source>Over bridge %1</source>
         <translation>Mbi urën %1</translation>
     </message>
@@ -770,14 +773,6 @@ Bëjeni të kryqëzohet me vetveten për të lidhur një nyjë.</translation>
         <translation>Polinomi i Aleksandrit u llogarit saktë (kalkulusi i Fox-it) nga një projeksion me %1 kryqëzime.</translation>
     </message>
     <message>
-        <source>The knot type is looked up among all prime knots with up to 13 crossings and the composite knots with up to 8; the Jones polynomial (Kauffman bracket) rules out candidates and gives the handedness of torus knots. A knot with more crossings can share both polynomials.</source>
-        <translation>Lloji i nyjës kërkohet mes të gjitha nyjeve të thjeshta me deri në 13 kryqëzime dhe nyjeve të përbëra me deri në 8; polinomi i Jonesit (kllapa e Kauffmanit) përjashton kandidatët dhe tregon nëse një nyjë torike është e majtë apo e djathtë. Një nyjë me më shumë kryqëzime mund t&apos;i ketë të njëjtë të dy polinomet.</translation>
-    </message>
-    <message>
-        <source>The knot type is looked up from the polynomial among all prime knots with up to 13 crossings and the composite knots with up to 8; mirror images are not told apart, and a knot with more crossings can share the polynomial.</source>
-        <translation>Lloji i nyjës kërkohet sipas polinomit mes të gjitha nyjeve të thjeshta me deri në 13 kryqëzime dhe nyjeve të përbëra me deri në 8; imazhet pasqyrë nuk dallohen, dhe një nyjë me më shumë kryqëzime mund ta ketë të njëjtin polinom.</translation>
-    </message>
-    <message>
         <source>Probably the unknot (its Alexander and Jones polynomials are 1)</source>
         <translation>Ndoshta nyja triviale (polinomet e saj të Aleksandrit dhe të Jonesit janë 1)</translation>
     </message>
@@ -861,6 +856,22 @@ Bëjeni të kryqëzohet me vetveten për të lidhur një nyjë.</translation>
     <message>
         <source>A knot is a closed curve that does not touch itself. Give the strands different heights where they meet.</source>
         <translation>Nyja është një kurbë e mbyllur që nuk e prek vetveten. Jepu fijeve lartësi të ndryshme aty ku takohen.</translation>
+    </message>
+    <message>
+        <source>The diagram is simplified by Reidemeister I and II moves and cut wherever a circle crosses it only twice; two knotted pieces prove that the knot is composite. A piece that cannot be cut and whose reduced diagram is alternating (Menasco) or has crossings of one sign only (Ozawa) is a prime knot; with up to 13 crossings its name is then certain.</source>
+        <translation>Diagrami thjeshtohet me lëvizjet I dhe II të Reidemeister-it dhe pritet kudo ku një rreth e kryqëzon vetëm dy herë; dy copa me nyjë vërtetojnë se nyja është e përbërë. Një copë që nuk mund të pritet dhe diagrami i reduktuar i së cilës është alternues (Menasco) ose ka kryqëzime vetëm të një shenje (Ozawa) është nyjë e thjeshtë; me deri në 13 kryqëzime emri i saj është atëherë i sigurt.</translation>
+    </message>
+    <message>
+        <source>The knot type is looked up among all prime knots with up to 13 crossings and their connected sums; the Jones polynomial (Kauffman bracket) rules out candidates and gives the handedness of torus knots. A composite knot, or a knot with more crossings, can share both polynomials with a prime knot in the table.</source>
+        <translation>Lloji i nyjës kërkohet mes të gjitha nyjeve të thjeshta me deri në 13 kryqëzime dhe shumave të tyre të lidhura; polinomi i Jonesit (kllapa e Kauffmanit) përjashton kandidatët dhe tregon nëse një nyjë torike është e djathtë apo e majtë. Një nyjë e përbërë, ose një nyjë me më shumë kryqëzime, mund t&apos;i ketë të dy polinomet njësoj si një nyjë e thjeshtë e tabelës.</translation>
+    </message>
+    <message>
+        <source>The knot type is looked up from the polynomial among all prime knots with up to 13 crossings and their connected sums; mirror images are not told apart, and a composite knot or a knot with more crossings can share the polynomial.</source>
+        <translation>Lloji i nyjës kërkohet sipas polinomit mes të gjitha nyjeve të thjeshta me deri në 13 kryqëzime dhe shumave të tyre të lidhura; imazhet pasqyrë nuk dallohen, dhe një nyjë e përbërë ose një nyjë me më shumë kryqëzime mund ta ketë të njëjtin polinom.</translation>
+    </message>
+    <message>
+        <source>The Jones polynomial is the product of the polynomials of the pieces.</source>
+        <translation>Polinomi i Jonesit është prodhimi i polinomeve të copave.</translation>
     </message>
     <message>
         <source>Alexander polynomial: %1</source>
@@ -1011,6 +1022,86 @@ Bëjeni të kryqëzohet me vetveten për të lidhur një nyjë.</translation>
         <translation>nyja gjyshe ose nyja katrore</translation>
     </message>
     <message>
+        <source>its reduced alternating diagram with %1 crossings cannot be cut, so the knot is prime (Menasco)</source>
+        <translation>diagrami i saj alternues i reduktuar me %1 kryqëzime nuk mund të pritet, prandaj nyja është e thjeshtë (Menasco)</translation>
+    </message>
+    <message>
+        <source>all crossings of its diagram have the same sign and it cannot be cut, so the knot is prime (Ozawa)</source>
+        <translation>të gjitha kryqëzimet e diagramit të saj kanë të njëjtën shenjë dhe ai nuk mund të pritet, prandaj nyja është e thjeshtë (Ozawa)</translation>
+    </message>
+    <message>
+        <source>The %1, proved (%2; no other alternating knot with %3 crossings has its polynomials)</source>
+        <translation>%1, e vërtetuar (%2; asnjë nyjë tjetër alternuese me %3 kryqëzime nuk i ka polinomet e saj)</translation>
+    </message>
+    <message>
+        <source>The %1, proved (%2; no other prime knot with up to %3 crossings has its polynomials)</source>
+        <translation>%1, e vërtetuar (%2; asnjë nyjë tjetër e thjeshtë me deri në %3 kryqëzime nuk i ka polinomet e saj)</translation>
+    </message>
+    <message>
+        <source>A prime alternating knot with %1 crossings, proved (%2; the table ends at 13 crossings)</source>
+        <translation>Nyjë e thjeshtë alternuese me %1 kryqëzime, e vërtetuar (%2; tabela mbaron te 13 kryqëzime)</translation>
+    </message>
+    <message>
+        <source>A prime knot with more than 13 crossings, proved (%1; no prime knot with up to 13 crossings has its polynomials)</source>
+        <translation>Nyjë e thjeshtë me më shumë se 13 kryqëzime, e vërtetuar (%1; asnjë nyjë e thjeshtë me deri në 13 kryqëzime nuk i ka polinomet e saj)</translation>
+    </message>
+    <message>
+        <source>one of %1</source>
+        <translation>një nga %1</translation>
+    </message>
+    <message>
+        <source>one of %1 knots, the simplest %2</source>
+        <translation>një nga %1 nyje; ato me më pak kryqëzime: %2</translation>
+    </message>
+    <message>
+        <source>A prime knot, probably %1 (proved prime: %2)</source>
+        <translation>Nyjë e thjeshtë, ndoshta %1 (e vërtetuar e thjeshtë: %2)</translation>
+    </message>
+    <message>
+        <source>[the unknot or a knot with Δ = 1]</source>
+        <translation>[nyja triviale ose një nyjë me Δ = 1]</translation>
+    </message>
+    <message>
+        <source>[a prime knot with more than 13 crossings]</source>
+        <translation>[një nyjë e thjeshtë me më shumë se 13 kryqëzime]</translation>
+    </message>
+    <message>
+        <source>[a knot not in the table]</source>
+        <translation>[një nyjë që nuk është në tabelë]</translation>
+    </message>
+    <message>
+        <source>[one of %1 knots]</source>
+        <translation>[një nga %1 nyje]</translation>
+    </message>
+    <message>
+        <source>a circle cuts its diagram into %1 knotted pieces</source>
+        <translation>një rreth e pret diagramin e saj në %1 copa me nyjë</translation>
+    </message>
+    <message>
+        <source>A composite knot, probably %1 (proved composite: %2)</source>
+        <translation>Nyjë e përbërë, ndoshta %1 (e vërtetuar e përbërë: %2)</translation>
+    </message>
+    <message>
+        <source>The granny knot %1, proved (%2: two trefoils of the same handedness)</source>
+        <translation>Nyja gjyshe %1, e vërtetuar (%2: dy nyje trefletëshe me të njëjtin drejtim)</translation>
+    </message>
+    <message>
+        <source>The square knot %1, proved (%2: two trefoils of opposite handedness)</source>
+        <translation>Nyja katrore %1, e vërtetuar (%2: dy nyje trefletëshe me drejtime të kundërta)</translation>
+    </message>
+    <message>
+        <source>The composite knot %1, proved (%2, each proved prime and the only knot in the table with its polynomials)</source>
+        <translation>Nyja e përbërë %1, e vërtetuar (%2, secila e vërtetuar e thjeshtë dhe e vetmja nyjë e tabelës me polinomet e saj)</translation>
+    </message>
+    <message>
+        <source>The unknot, proved (Reidemeister moves remove every crossing of its diagram)</source>
+        <translation>Nyja triviale, e vërtetuar (lëvizjet e Reidemeister-it i heqin të gjitha kryqëzimet e diagramit të saj)</translation>
+    </message>
+    <message>
+        <source>The unknot, proved (after Reidemeister moves its diagram is descending)</source>
+        <translation>Nyja triviale, e vërtetuar (pas lëvizjeve të Reidemeister-it diagrami i saj është zbritës)</translation>
+    </message>
+    <message>
         <source>endless knot</source>
         <translation>nyja e pafundme</translation>
     </message>
@@ -1047,8 +1138,16 @@ Bëjeni të kryqëzohet me vetveten për të lidhur një nyjë.</translation>
         <translation>nyja katrore</translation>
     </message>
     <message>
+        <source>The unknot, proved (its Jones polynomial is 1, and no other knot with up to 24 crossings has that)</source>
+        <translation>Nyja triviale, e vërtetuar (polinomi i saj i Jonesit është 1, dhe asnjë nyjë tjetër me deri në 24 kryqëzime nuk e ka këtë)</translation>
+    </message>
+    <message>
         <source>knot %1</source>
         <translation>nyja %1</translation>
+    </message>
+    <message>
+        <source>composite knot %1</source>
+        <translation>nyja e përbërë %1</translation>
     </message>
     <message>
         <source>%1 %2</source>

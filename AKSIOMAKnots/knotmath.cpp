@@ -16,6 +16,7 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <set>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -1996,11 +1997,24 @@ Invariants computeInvariantsWithCrossings(
     }
 
     // Jones polynomial of the displayed geometry (it tells mirror images
-    // apart, so it also gives the handedness).
-    JonesPolynomial jones;
+    // apart, so it also gives the handedness). A curve of the user's is
+    // analysed from one set of projections: both polynomials and the prime
+    // decomposition.
+    const bool customKnot = preset == Preset::CustomCoordinates && closed;
+    const bool throughItself = customKnot && curvePassesThroughItself(curve);
 
-    if (closed)
+    JonesPolynomial jones;
+    KnotAnalysis analysis;
+
+    if (customKnot && !throughItself)
+    {
+        analysis = analyseKnot(curve);
+        jones = analysis.jones;
+    }
+    else if (closed)
+    {
         jones = computeJonesPolynomial(curve);
+    }
 
     // Torus knots too large for the state sum: exact formula. A diagram whose
     // crossings are all positive (negative) shows the right-handed
@@ -2143,8 +2157,7 @@ Invariants computeInvariantsWithCrossings(
             "The knot type cannot be read off the shape alone. The values are "
             "measured on the 3D curve on screen.");
 
-        if (preset == Preset::CustomCoordinates && closed &&
-            curvePassesThroughItself(curve))
+        if (throughItself)
         {
             result.notAKnot = true;
             result.classification = knotTr("Not a knot: the curve passes through itself");
@@ -2154,10 +2167,9 @@ Invariants computeInvariantsWithCrossings(
                 knotTr("A knot is a closed curve that does not touch itself. Give "
                        "the strands different heights where they meet.");
         }
-        else if (preset == Preset::CustomCoordinates && closed)
+        else if (customKnot)
         {
-            const AlexanderPolynomial alexander =
-                computeAlexanderPolynomial(curve);
+            const AlexanderPolynomial &alexander = analysis.alexander;
 
             if (alexander.valid)
             {
@@ -2174,7 +2186,8 @@ Invariants computeInvariantsWithCrossings(
                 }
 
                 result.determinant = std::abs(atMinusOne);
-                result.classification = identifyKnot(alexander, jones);
+                result.classification =
+                    identifyKnot(alexander, jones, analysis.decomposition);
 
                 result.methodology =
                     (alexander.confirmed
@@ -2185,18 +2198,36 @@ Invariants computeInvariantsWithCrossings(
                                   "from a projection with %1 crossings."))
                         .arg(alexander.diagramCrossings) +
                     QLatin1Char(' ') +
+                    (analysis.decomposition.valid
+                         ? QString(knotTr("The diagram is simplified by Reidemeister "
+                                          "I and II moves and cut wherever a circle "
+                                          "crosses it only twice; two knotted pieces "
+                                          "prove that the knot is composite. A piece "
+                                          "that cannot be cut and whose reduced "
+                                          "diagram is alternating (Menasco) or has "
+                                          "crossings of one sign only (Ozawa) is a "
+                                          "prime knot; with up to 13 crossings its "
+                                          "name is then certain.") +
+                                   QLatin1Char(' '))
+                         : QString()) +
                     (jones.valid
                          ? knotTr("The knot type is looked up among all prime knots "
-                                  "with up to 13 crossings and the composite knots "
-                                  "with up to 8; the Jones polynomial (Kauffman "
-                                  "bracket) rules out candidates and gives the "
-                                  "handedness of torus knots. A knot with more "
-                                  "crossings can share both polynomials.")
+                                  "with up to 13 crossings and their connected sums; "
+                                  "the Jones polynomial (Kauffman bracket) rules out "
+                                  "candidates and gives the handedness of torus "
+                                  "knots. A composite knot, or a knot with more "
+                                  "crossings, can share both polynomials with a "
+                                  "prime knot in the table.")
                          : knotTr("The knot type is looked up from the polynomial among "
-                                  "all prime knots with up to 13 crossings and the "
-                                  "composite knots with up to 8; mirror images are "
-                                  "not told apart, and a knot with more crossings can "
-                                  "share the polynomial.")) +
+                                  "all prime knots with up to 13 crossings and their "
+                                  "connected sums; mirror images are not told apart, "
+                                  "and a composite knot or a knot with more crossings "
+                                  "can share the polynomial.")) +
+                    (analysis.jonesFromPieces
+                         ? QString(QLatin1Char(' ') +
+                                   knotTr("The Jones polynomial is the product of the "
+                                          "polynomials of the pieces."))
+                         : QString()) +
                     QLatin1Char(' ') +
                     knotTr("Writhe and crossing count are numerical.");
             }
@@ -4987,17 +5018,23 @@ bool cleanProjections(
     return !crossings.isEmpty();
 }
 
-AlexanderPolynomial computeAlexanderPolynomial(
-    const QVector<Vec3> &curve,
+namespace
+{
+
+// computeAlexanderPolynomial() for the clean diagrams of a curve (`error`:
+// why there are none).
+AlexanderPolynomial alexanderFromDiagrams(
+    const QVector<QVector<CrossingInfo>> &diagrams,
+    const QString &error,
     int maxCrossings)
 {
     AlexanderPolynomial result;
 
-    const QVector<QVector<CrossingInfo>> diagrams =
-        cleanDiagrams(curve, result.error);
-
     if (diagrams.isEmpty())
+    {
+        result.error = error;
         return result;
+    }
 
     result.diagramCrossings = diagrams.first().size();
 
@@ -5048,6 +5085,19 @@ AlexanderPolynomial computeAlexanderPolynomial(
     result.valid = true;
 
     return result;
+}
+
+} // namespace
+
+AlexanderPolynomial computeAlexanderPolynomial(
+    const QVector<Vec3> &curve,
+    int maxCrossings)
+{
+    QString error;
+
+    const QVector<QVector<CrossingInfo>> diagrams = cleanDiagrams(curve, error);
+
+    return alexanderFromDiagrams(diagrams, error, maxCrossings);
 }
 
 /*
@@ -5339,19 +5389,24 @@ bool JonesPolynomial::operator==(const JonesPolynomial &other) const
            coefficients == other.coefficients;
 }
 
-JonesPolynomial computeJonesPolynomial(
-    const QVector<Vec3> &curve,
+namespace
+{
+
+// computeJonesPolynomial() for the clean diagrams of a curve.
+JonesPolynomial jonesFromDiagrams(
+    const QVector<QVector<CrossingInfo>> &diagrams,
+    const QString &error,
     int maxCrossings)
 {
     JonesPolynomial result;
 
     maxCrossings = std::min(maxCrossings, 24);
 
-    const QVector<QVector<CrossingInfo>> diagrams =
-        cleanDiagrams(curve, result.error);
-
     if (diagrams.isEmpty())
+    {
+        result.error = error;
         return result;
+    }
 
     const int crossings = diagrams.first().size();
 
@@ -5402,6 +5457,19 @@ JonesPolynomial computeJonesPolynomial(
     }
 
     return result;
+}
+
+} // namespace
+
+JonesPolynomial computeJonesPolynomial(
+    const QVector<Vec3> &curve,
+    int maxCrossings)
+{
+    QString error;
+
+    const QVector<QVector<CrossingInfo>> diagrams = cleanDiagrams(curve, error);
+
+    return jonesFromDiagrams(diagrams, error, maxCrossings);
 }
 
 JonesPolynomial torusKnotJonesPolynomial(int p, int q)
@@ -5529,27 +5597,6 @@ const std::map<std::vector<long long>, std::vector<int>> &alexanderIndex()
     return index;
 }
 
-/*
- * The composite knots with at most 8 crossings (KnotInfo names of the
- * summands). Two of them share their Alexander polynomial with prime knots
- * (3_1 # 3_1 with 8_20, 3_1 # 4_1 with 8_21).
- */
-struct CompositeKnot
-{
-    const char *first;
-    const char *second;
-    int crossings;
-    const char *name;
-};
-
-const CompositeKnot compositeKnots[] = {
-    {"3_1", "3_1", 6, QT_TRANSLATE_NOOP("KnotMath", "granny or square knot")},
-    {"3_1", "4_1", 7, ""},
-    {"4_1", "4_1", 8, ""},
-    {"3_1", "5_1", 8, ""},
-    {"3_1", "5_2", 8, ""},
-};
-
 // In-sentence name ("trefoil knot") of the knots that have one, otherwise
 // empty.
 QString knotName(const KnotTableRecord &record)
@@ -5665,44 +5712,395 @@ JonesFit fitJones(const KnotTableEntry &entry, const JonesPolynomial &v)
         return fit;
     }
 
-    if (entry.summands.size() != 2)
+    if (entry.summands.size() < 2)
         return fit;
 
-    const JonesPolynomial a = makeJones(table.at(entry.summands.at(0)).jones);
-    const JonesPolynomial b = makeJones(table.at(entry.summands.at(1)).jones);
+    std::vector<JonesPolynomial> parts;
 
-    if (!a.valid || !b.valid)
-        return fit;
+    for (const int summand : entry.summands)
+    {
+        parts.push_back(makeJones(table.at(summand).jones));
 
-    // the summands with the same or with opposite handedness
-    const JonesPolynomial same = multiplyJones(a, b);
-    const JonesPolynomial opposite = multiplyJones(a, b.mirrored());
+        if (!parts.back().valid)
+            return fit;
+    }
 
-    const bool twins = entry.summands.at(0) == entry.summands.at(1);
+    // Two trefoils: of the same handedness the granny knot, of opposite
+    // handedness the square knot.
+    const bool trefoils =
+        entry.summands.size() == 2 &&
+        entry.summands.at(0) == entry.summands.at(1) &&
+        table.at(entry.summands.at(0)).name == QLatin1String("3_1");
 
-    if (v == same || v == same.mirrored())
-        fit.variant = twins && !a.isSymmetric() ? knotTr("granny knot") : QString();
-    else if (v == opposite || v == opposite.mirrored())
-        fit.variant = twins && !a.isSymmetric() ? knotTr("square knot") : QString();
-    else
-        fit.fits = false;
+    // Every choice of mirror images; the first summand is taken as it is,
+    // since V and its mirror image are both accepted.
+    const unsigned choices = 1u << (parts.size() - 1);
+
+    for (unsigned mirrors = 0; mirrors < choices; ++mirrors)
+    {
+        JonesPolynomial product = parts.front();
+
+        for (size_t i = 1; i < parts.size(); ++i)
+        {
+            const bool mirrored = ((mirrors >> (i - 1)) & 1u) != 0;
+
+            product = multiplyJones(
+                product, mirrored ? parts.at(i).mirrored() : parts.at(i));
+        }
+
+        if (v == product || v == product.mirrored())
+        {
+            if (trefoils)
+                fit.variant = mirrors == 0 ? knotTr("granny knot") : knotTr("square knot");
+
+            return fit;
+        }
+    }
+
+    fit.fits = false;
 
     return fit;
 }
 
+/*
+ * Connected sums of table knots. The Alexander polynomial of a sum is the
+ * product of its summands' polynomials, so each summand's polynomial
+ * divides the knot's: every polynomial in the table is tried as a divisor
+ * and the quotient is looked up again, or divided further. Summands with
+ * polynomial 1 (the Conway knot and its kind) would fit every knot and are
+ * left out. Which crossing numbers a sum can have is not known in general
+ * (that they add up is a conjecture, proved for alternating summands); a
+ * sum is taken to need the crossings of its summands together.
+ */
+
+struct AlexanderClass
+{
+    // the polynomial from its lowest power on, and its symmetric
+    // coefficients (the key of alexanderIndex())
+    IntPolynomial full;
+    std::vector<long long> half;
+
+    // the table knots that have it (by crossing number), and the fewest
+    // crossings among them
+    const std::vector<int> *knots = nullptr;
+    int fewestCrossings = 0;
+};
+
+// The table's Alexander polynomials other than 1, fewest crossings first.
+const std::vector<AlexanderClass> &alexanderClasses()
+{
+    static const std::vector<AlexanderClass> classes = []()
+    {
+        std::vector<AlexanderClass> result;
+
+        const KnotTable &table = KnotTable::instance();
+
+        for (const auto &entry : alexanderIndex())
+        {
+            if (entry.first.size() < 2)
+                continue;
+
+            AlexanderClass polynomial;
+
+            for (size_t i = entry.first.size(); i-- > 1;)
+                polynomial.full.push_back(entry.first[i]);
+
+            polynomial.full.insert(
+                polynomial.full.end(), entry.first.begin(), entry.first.end());
+
+            polynomial.half = entry.first;
+            polynomial.knots = &entry.second;
+            polynomial.fewestCrossings = std::numeric_limits<int>::max();
+
+            for (const int index : entry.second)
+            {
+                polynomial.fewestCrossings =
+                    std::min(polynomial.fewestCrossings, table.at(index).crossings);
+            }
+
+            result.push_back(polynomial);
+        }
+
+        std::stable_sort(
+            result.begin(),
+            result.end(),
+            [](const AlexanderClass &a, const AlexanderClass &b)
+            {
+                return a.fewestCrossings < b.fewestCrossings;
+            });
+
+        return result;
+    }();
+
+    return classes;
+}
+
+// Positions in alexanderClasses() by symmetric coefficients.
+const std::map<std::vector<long long>, int> &alexanderClassIndex()
+{
+    static const std::map<std::vector<long long>, int> index = []()
+    {
+        std::map<std::vector<long long>, int> result;
+
+        const std::vector<AlexanderClass> &classes = alexanderClasses();
+
+        for (size_t i = 0; i < classes.size(); ++i)
+            result[classes[i].half] = static_cast<int>(i);
+
+        return result;
+    }();
+
+    return index;
+}
+
+// Symmetric coefficients of a polynomial given from its lowest power on
+// (empty if it is not symmetric).
+std::vector<long long> halfOf(const IntPolynomial &p)
+{
+    if (p.empty() || p.size() % 2 == 0)
+        return {};
+
+    for (size_t i = 0; i < p.size(); ++i)
+    {
+        if (p[i] != p[p.size() - 1 - i])
+            return {};
+    }
+
+    return std::vector<long long>(
+        p.begin() + static_cast<std::ptrdiff_t>(p.size() / 2), p.end());
+}
+
+// Lists of positions in alexanderClasses(), in increasing order, of two or
+// more polynomials whose product is `target`, with at most `budget`
+// crossings in all (counting the fewest of each polynomial).
+void findAlexanderProducts(
+    const IntPolynomial &target,
+    int budget,
+    int from,
+    std::vector<int> &chosen,
+    std::vector<std::vector<int>> &found)
+{
+    const std::vector<AlexanderClass> &classes = alexanderClasses();
+
+    for (int k = from; k < static_cast<int>(classes.size()); ++k)
+    {
+        const AlexanderClass &divisor = classes[static_cast<size_t>(k)];
+
+        // the rest needs at least a trefoil (sorted: none further on fits)
+        if (divisor.fewestCrossings + 3 > budget)
+            break;
+
+        // the quotient must not be 1
+        if (divisor.full.size() >= target.size())
+            continue;
+
+        IntPolynomial quotient;
+
+        if (!divideExact(target, divisor.full, quotient))
+            continue;
+
+        chosen.push_back(k);
+
+        const auto last = alexanderClassIndex().find(halfOf(quotient));
+
+        if (last != alexanderClassIndex().end() && last->second >= k &&
+            divisor.fewestCrossings +
+                    classes[static_cast<size_t>(last->second)].fewestCrossings <=
+                budget)
+        {
+            found.push_back(chosen);
+            found.back().push_back(last->second);
+        }
+
+        if (chosen.size() < 4)
+        {
+            findAlexanderProducts(
+                quotient, budget - divisor.fewestCrossings, k, chosen, found);
+        }
+
+        chosen.pop_back();
+    }
+}
+
+// A connected sum of table knots as a table entry ("3₁ # 4₁").
+KnotTableEntry sumEntry(QVector<int> summands)
+{
+    const KnotTable &table = KnotTable::instance();
+
+    // the simplest summand first
+    std::sort(
+        summands.begin(),
+        summands.end(),
+        [&table](int a, int b)
+        {
+            const int ca = table.at(a).crossings;
+            const int cb = table.at(b).crossings;
+
+            return ca != cb ? ca < cb : a < b;
+        });
+
+    KnotTableEntry entry;
+
+    QStringList names;
+
+    for (const int summand : summands)
+    {
+        names << KnotTable::displayName(table.at(summand).name);
+        entry.crossingNumber += table.at(summand).crossings;
+    }
+
+    entry.notation = names.join(QStringLiteral(" # "));
+    entry.summands = summands;
+
+    if (summands.size() == 2 && summands.at(0) == summands.at(1) &&
+        table.at(summands.at(0)).name == QLatin1String("3_1"))
+    {
+        entry.name = knotTr("granny or square knot");
+    }
+
+    return entry;
+}
+
+// The connected sums of table knots whose Alexander polynomial is
+// `polynomial`, with at most `budget` crossings in all (at most `limit`
+// sums).
+QVector<KnotTableEntry> connectedSums(
+    const AlexanderPolynomial &polynomial,
+    int budget,
+    int limit = 2000)
+{
+    QVector<KnotTableEntry> sums;
+
+    // two non-trivial summands give at least degree 4
+    if (!polynomial.valid || polynomial.coefficients.size() < 5)
+        return sums;
+
+    const IntPolynomial target(
+        polynomial.coefficients.begin(), polynomial.coefficients.end());
+
+    std::vector<int> chosen;
+    std::vector<std::vector<int>> products;
+
+    findAlexanderProducts(target, budget, 0, chosen, products);
+
+    const KnotTable &table = KnotTable::instance();
+    const std::vector<AlexanderClass> &classes = alexanderClasses();
+
+    long long steps = 0;
+
+    for (const std::vector<int> &product : products)
+    {
+        // the knots each polynomial can come from, within the budget left
+        // by the others
+        int fewest = 0;
+
+        for (const int k : product)
+            fewest += classes[static_cast<size_t>(k)].fewestCrossings;
+
+        std::vector<std::vector<int>> choices;
+
+        for (const int k : product)
+        {
+            const AlexanderClass &polynomialClass = classes[static_cast<size_t>(k)];
+            const int room = budget - fewest + polynomialClass.fewestCrossings;
+
+            std::vector<int> knots;
+
+            for (const int index : *polynomialClass.knots)
+            {
+                if (table.at(index).crossings <= room)
+                    knots.push_back(index);
+            }
+
+            choices.push_back(knots);
+        }
+
+        if (std::any_of(
+                choices.begin(),
+                choices.end(),
+                [](const std::vector<int> &knots) { return knots.empty(); }))
+        {
+            continue;
+        }
+
+        // every combination; a polynomial that comes twice takes its knots
+        // in increasing order, so that no sum is listed twice
+        std::vector<size_t> pick(product.size(), 0);
+
+        for (;;)
+        {
+            if (++steps > 200000)
+                return sums;
+
+            bool ordered = true;
+            int crossings = 0;
+
+            QVector<int> summands;
+
+            for (size_t i = 0; i < product.size(); ++i)
+            {
+                if (i > 0 && product[i] == product[i - 1] && pick[i] < pick[i - 1])
+                    ordered = false;
+
+                const int index = choices[i][pick[i]];
+
+                crossings += table.at(index).crossings;
+                summands.push_back(index);
+            }
+
+            if (ordered && crossings <= budget)
+            {
+                sums.push_back(sumEntry(summands));
+
+                if (sums.size() >= limit)
+                    return sums;
+            }
+
+            size_t i = 0;
+
+            while (i < product.size() && ++pick[i] >= choices[i].size())
+            {
+                pick[i] = 0;
+                ++i;
+            }
+
+            if (i == product.size())
+                break;
+        }
+    }
+
+    return sums;
+}
+
+// The first letter as a capital: a translation may start with the name of
+// the knot ("nyja …").
+QString capitalised(QString text)
+{
+    if (!text.isEmpty())
+        text[0] = text.at(0).toUpper();
+
+    return text;
+}
+
+// identifyKnot() for a knot that has a diagram with `diagramCrossings`
+// crossings (-1: not known).
+QString identifyFromPolynomials(
+    const AlexanderPolynomial &polynomial,
+    const JonesPolynomial &jones,
+    int diagramCrossings);
+
 } // namespace
 
 QVector<KnotTableEntry> knotsWithAlexanderPolynomial(
-    const AlexanderPolynomial &polynomial)
+    const AlexanderPolynomial &polynomial,
+    int maxCrossings)
 {
     QVector<KnotTableEntry> matches;
 
     if (!polynomial.valid || polynomial.coefficients.isEmpty())
         return matches;
 
-    const std::vector<long long> half = symmetricCoefficients(polynomial);
-
-    const auto found = alexanderIndex().find(half);
+    const auto found = alexanderIndex().find(symmetricCoefficients(polynomial));
 
     if (found != alexanderIndex().end())
     {
@@ -5710,34 +6108,7 @@ QVector<KnotTableEntry> knotsWithAlexanderPolynomial(
             matches.push_back(primeEntry(index));
     }
 
-    const KnotTable &table = KnotTable::instance();
-
-    for (const CompositeKnot &composite : compositeKnots)
-    {
-        const int first = table.indexOf(QString::fromLatin1(composite.first));
-        const int second = table.indexOf(QString::fromLatin1(composite.second));
-
-        if (first < 0 || second < 0)
-            continue;
-
-        const std::map<int, long long> product = multiplyTerms(
-            KnotTable::normalisedAlexander(table.at(first)),
-            KnotTable::normalisedAlexander(table.at(second)));
-
-        if (symmetricCoefficients(product) != half)
-            continue;
-
-        KnotTableEntry entry;
-
-        entry.notation = QStringLiteral("%1 # %2").arg(
-            KnotTable::displayName(table.at(first).name),
-            KnotTable::displayName(table.at(second).name));
-        entry.name = composite.name[0] != '\0' ? knotTr(composite.name) : QString();
-        entry.crossingNumber = composite.crossings;
-        entry.summands = {first, second};
-
-        matches.push_back(entry);
-    }
+    matches += connectedSums(polynomial, maxCrossings);
 
     std::stable_sort(
         matches.begin(), matches.end(),
@@ -5753,14 +6124,6 @@ QString identifyKnot(
     const AlexanderPolynomial &polynomial,
     const JonesPolynomial &jones)
 {
-    if (!polynomial.valid)
-        return QString();
-
-    const KnotTable &table = KnotTable::instance();
-
-    if (!table.isLoaded())
-        return table.error();
-
     // A diagram with c crossings shows a knot with at most c crossings.
     int diagramCrossings = -1;
 
@@ -5771,12 +6134,39 @@ QString identifyKnot(
             diagramCrossings = c;
     }
 
+    return identifyFromPolynomials(polynomial, jones, diagramCrossings);
+}
+
+namespace
+{
+
+QString identifyFromPolynomials(
+    const AlexanderPolynomial &polynomial,
+    const JonesPolynomial &jones,
+    int diagramCrossings)
+{
+    if (!polynomial.valid)
+        return QString();
+
+    const KnotTable &table = KnotTable::instance();
+
+    if (!table.isLoaded())
+        return table.error();
+
     // Delta = 1: no non-trivial knot with fewer than 11 crossings has it.
     if (polynomial.coefficients.size() == 1)
     {
         const bool jonesIsOne =
             jones.valid && jones.lowestPower == 0 &&
             jones.coefficients == QVector<long long>{1};
+
+        // Tuzun and Sikora: no knot with up to 24 crossings but the unknot
+        // has V = 1
+        if (jonesIsOne && jones.diagramCrossings >= 0 && jones.diagramCrossings <= 24)
+        {
+            return knotTr("The unknot, proved (its Jones polynomial is 1, and no "
+                          "other knot with up to 24 crossings has that)");
+        }
 
         if (jonesIsOne)
             return knotTr("Probably the unknot (its Alexander and Jones polynomials are 1)");
@@ -5802,7 +6192,8 @@ QString identifyKnot(
 
         const QString knot =
             entry.name.isEmpty()
-                ? knotTr("knot %1").arg(entry.notation)
+                ? (composite ? knotTr("composite knot %1") : knotTr("knot %1"))
+                      .arg(entry.notation)
                 : QStringLiteral("%1 (%2)").arg(entry.name, entry.notation);
 
         if (variant.isEmpty())
@@ -5815,7 +6206,8 @@ QString identifyKnot(
 
     QStringList parts;
 
-    for (const KnotTableEntry &entry : knotsWithAlexanderPolynomial(polynomial))
+    for (const KnotTableEntry &entry : knotsWithAlexanderPolynomial(
+             polynomial, diagramCrossings >= 0 ? diagramCrossings : 26))
     {
         if (diagramCrossings >= 0 && entry.crossingNumber > diagramCrossings)
             continue;
@@ -5843,6 +6235,1016 @@ QString identifyKnot(
     return knotTr("Probably one of %1 knots, the simplest: %2")
         .arg(parts.size())
         .arg(parts.mid(0, 3).join(QStringLiteral(", ")));
+}
+
+} // namespace
+
+/*
+ * =============================================================
+ * PRIME DECOMPOSITION
+ * =============================================================
+ *
+ * Schubert (1949): every knot is a connected sum of prime knots, and the
+ * prime factors are unique. A diagram shows a sum where a circle in the
+ * plane meets it in two points only and has crossings on both sides.
+ *
+ * A diagram is read as its Gauss code, the 2c passes in walking order,
+ * each over or under. A stretch of the code that holds both passes of each
+ * of its crossings (and not all crossings) is such a cut: taking away the
+ * two edges at its ends splits the diagram into two connected parts, and a
+ * cut of two edges in a plane graph is crossed by a closed curve through
+ * two faces that meets the graph in those two edges only. Each part, closed
+ * along the circle, is a diagram of one summand.
+ *
+ * Before cutting, a kink (both passes of a crossing one after the other)
+ * is removed (Reidemeister I). Once there is neither a kink nor a cut, two
+ * crossings a, b passed over-over one after the other, and under-under one
+ * after the other elsewhere, bound a bigon that the upper strand is lifted
+ * off (Reidemeister II). The two edges form a closed curve; the other two
+ * edges at a lie on one side of it and those at b on one side. Were they on
+ * different sides, the part of the diagram on a's side would hang on a
+ * alone: a kink, or a cut. So one side holds nothing, and the bigon is a
+ * face. A diagram whose every crossing, from some point on, is reached
+ * first on its upper strand (descending), or every one first on its lower
+ * strand, is the unknot.
+ *
+ * What is left are pieces without kinks and cuts: reduced, prime diagrams.
+ * Such a piece shows a prime knot if it is alternating (Menasco 1984; its
+ * crossing number is then its number of crossings: Kauffman, Murasugi,
+ * Thistlethwaite 1987) or if all its crossings have the same sign (Ozawa
+ * 2002, positive diagrams; a negative one is a mirror image). Any other
+ * piece may still hide a sum that no circle shows.
+ *
+ * A piece is knotted if its Alexander or its Jones polynomial is not 1. A
+ * piece with V = 1 and at most 24 crossings is the unknot (Tuzun and
+ * Sikora: no other knot with up to 24 crossings has V = 1). Two knotted
+ * pieces prove the knot composite. The products of the pieces' polynomials
+ * must be the knot's: a check of the whole.
+ */
+
+int KnotDecomposition::knottedCount() const
+{
+    int count = 0;
+
+    for (const KnotFactor &factor : factors)
+    {
+        if (factor.knotted)
+            ++count;
+    }
+
+    return count;
+}
+
+namespace
+{
+
+struct GaussPass
+{
+    // index into the diagram
+    int crossing = 0;
+    bool over = false;
+};
+
+using GaussCode = std::vector<GaussPass>;
+
+// The passes of a diagram in walking order.
+GaussCode gaussCode(const QVector<CrossingInfo> &crossings)
+{
+    std::vector<std::pair<double, GaussPass>> timed;
+
+    timed.reserve(static_cast<size_t>(crossings.size()) * 2);
+
+    for (int k = 0; k < crossings.size(); ++k)
+    {
+        const CrossingInfo &crossing = crossings.at(k);
+
+        timed.push_back({crossing.fractionA, GaussPass{k, crossing.aIsOver}});
+        timed.push_back({crossing.fractionB, GaussPass{k, !crossing.aIsOver}});
+    }
+
+    std::sort(
+        timed.begin(),
+        timed.end(),
+        [](const std::pair<double, GaussPass> &a, const std::pair<double, GaussPass> &b)
+        {
+            return a.first < b.first;
+        });
+
+    GaussCode code;
+
+    code.reserve(timed.size());
+
+    for (const auto &entry : timed)
+        code.push_back(entry.second);
+
+    return code;
+}
+
+void removeCrossings(GaussCode &code, int a, int b)
+{
+    code.erase(
+        std::remove_if(
+            code.begin(),
+            code.end(),
+            [a, b](const GaussPass &pass)
+            {
+                return pass.crossing == a || pass.crossing == b;
+            }),
+        code.end());
+}
+
+// Reidemeister I: both passes of a crossing one after the other.
+bool removeKink(GaussCode &code)
+{
+    const size_t n = code.size();
+
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (code[i].crossing == code[(i + 1) % n].crossing)
+        {
+            const int crossing = code[i].crossing;
+
+            removeCrossings(code, crossing, crossing);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// A cut: the stretch [start, start + length) of the cyclic code holds both
+// passes of each of its crossings, and at least one crossing is outside.
+bool findCut(const GaussCode &code, int crossingCount, size_t &start, size_t &length)
+{
+    const size_t n = code.size();
+
+    // the start of the stretch a crossing was first seen in
+    std::vector<int> seenFrom(static_cast<size_t>(crossingCount), -1);
+
+    for (size_t s = 0; s < n; ++s)
+    {
+        int open = 0;
+
+        for (size_t len = 1; len + 2 <= n; ++len)
+        {
+            int &seen = seenFrom[static_cast<size_t>(code[(s + len - 1) % n].crossing)];
+
+            if (seen != static_cast<int>(s))
+            {
+                seen = static_cast<int>(s);
+                ++open;
+            }
+            else
+            {
+                --open;
+            }
+
+            if (open == 0)
+            {
+                start = s;
+                length = len;
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// Reidemeister II, only once there is no kink and no cut (see above):
+// crossings a and b passed over-over one after the other, and under-under
+// one after the other elsewhere.
+bool removeBigon(GaussCode &code)
+{
+    const size_t n = code.size();
+
+    std::set<std::pair<int, int>> overPairs;
+
+    for (size_t i = 0; i < n; ++i)
+    {
+        const GaussPass &p = code[i];
+        const GaussPass &q = code[(i + 1) % n];
+
+        if (p.over && q.over && p.crossing != q.crossing)
+            overPairs.insert(std::minmax(p.crossing, q.crossing));
+    }
+
+    for (size_t i = 0; i < n; ++i)
+    {
+        const GaussPass &p = code[i];
+        const GaussPass &q = code[(i + 1) % n];
+
+        if (!p.over && !q.over && p.crossing != q.crossing &&
+            overPairs.count(std::minmax(p.crossing, q.crossing)) != 0)
+        {
+            const int a = p.crossing;
+            const int b = q.crossing;
+
+            removeCrossings(code, a, b);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// From some point on, every crossing is reached first on its upper strand
+// (descending), or every one first on its lower strand: the unknot.
+bool isMonotone(const GaussCode &code, int crossingCount)
+{
+    const size_t n = code.size();
+
+    std::vector<int> seenIn(static_cast<size_t>(crossingCount), -1);
+    int walk = 0;
+
+    for (const bool firstOver : {true, false})
+    {
+        for (size_t s = 0; s < n; ++s, ++walk)
+        {
+            bool monotone = true;
+
+            for (size_t t = 0; t < n && monotone; ++t)
+            {
+                const GaussPass &pass = code[(s + t) % n];
+                int &seen = seenIn[static_cast<size_t>(pass.crossing)];
+
+                if (seen != walk)
+                {
+                    seen = walk;
+                    monotone = pass.over == firstOver;
+                }
+            }
+
+            if (monotone)
+                return true;
+        }
+    }
+
+    return false;
+}
+
+struct DiagramPieces
+{
+    std::vector<GaussCode> pieces;
+
+    // a piece was found to be descending (the unknot) and dropped
+    bool monotone = false;
+};
+
+// Simplifies `code` and cuts it into reduced, prime pieces (see above).
+void cutIntoPieces(GaussCode code, int crossingCount, DiagramPieces &result)
+{
+    for (;;)
+    {
+        if (code.empty())
+            return;
+
+        if (removeKink(code))
+            continue;
+
+        size_t start = 0;
+        size_t length = 0;
+
+        if (findCut(code, crossingCount, start, length))
+        {
+            GaussCode inside;
+            GaussCode outside;
+
+            const size_t n = code.size();
+
+            for (size_t i = 0; i < n; ++i)
+            {
+                const size_t offset = (i + n - start) % n;
+
+                (offset < length ? inside : outside).push_back(code[i]);
+            }
+
+            cutIntoPieces(std::move(inside), crossingCount, result);
+
+            code = std::move(outside);
+            continue;
+        }
+
+        if (removeBigon(code))
+            continue;
+
+        if (isMonotone(code, crossingCount))
+        {
+            result.monotone = true;
+            return;
+        }
+
+        result.pieces.push_back(std::move(code));
+        return;
+    }
+}
+
+bool isAlternating(const GaussCode &code)
+{
+    for (size_t i = 0; i < code.size(); ++i)
+    {
+        if (code[i].over == code[(i + 1) % code.size()].over)
+            return false;
+    }
+
+    return true;
+}
+
+// +1 if every crossing of the piece is positive, -1 if every one is
+// negative, otherwise 0.
+int commonSign(const GaussCode &code, const QVector<CrossingInfo> &crossings)
+{
+    int sign = 0;
+
+    for (const GaussPass &pass : code)
+    {
+        const int s = crossings.at(pass.crossing).sign;
+
+        if (s == 0 || (sign != 0 && s != sign))
+            return 0;
+
+        sign = s;
+    }
+
+    return sign;
+}
+
+// The crossings of a piece (each once), as a diagram of its own.
+QVector<CrossingInfo> pieceCrossings(
+    const GaussCode &code,
+    const QVector<CrossingInfo> &crossings)
+{
+    QVector<CrossingInfo> result;
+
+    for (const GaussPass &pass : code)
+    {
+        if (pass.over)
+            result.push_back(crossings.at(pass.crossing));
+    }
+
+    return result;
+}
+
+AlexanderPolynomial pieceAlexander(const QVector<CrossingInfo> &piece)
+{
+    AlexanderPolynomial result;
+    IntPolynomial raw;
+
+    if (alexanderFromCrossings(piece, raw) && normalizeAlexander(raw, result))
+    {
+        result.valid = true;
+        result.diagramCrossings = piece.size();
+    }
+
+    return result;
+}
+
+JonesPolynomial pieceJones(const QVector<CrossingInfo> &piece, int limit)
+{
+    JonesPolynomial result;
+
+    if (piece.size() > std::min(limit, 24))
+        return result;
+
+    JonesPolynomial computed;
+
+    if (jonesFromCrossings(piece, computed) && jonesLooksValid(computed))
+    {
+        result = computed;
+        result.diagramCrossings = piece.size();
+    }
+
+    return result;
+}
+
+bool isOne(const AlexanderPolynomial &a)
+{
+    return a.valid && a.coefficients == QVector<long long>{1};
+}
+
+bool isOne(const JonesPolynomial &v)
+{
+    return v.valid && v.lowestPower == 0 && v.coefficients == QVector<long long>{1};
+}
+
+std::map<int, long long> termsOf(const AlexanderPolynomial &a)
+{
+    std::map<int, long long> terms;
+
+    for (int i = 0; i < a.coefficients.size(); ++i)
+    {
+        if (a.coefficients.at(i) != 0)
+            terms[a.lowestPower + i] = a.coefficients.at(i);
+    }
+
+    return terms;
+}
+
+// The pieces of the diagrams (fewest crossings first) and their
+// polynomials; `alexander` and `jones` are the knot's, for the check.
+KnotDecomposition decomposeDiagrams(
+    const QVector<QVector<CrossingInfo>> &diagrams,
+    const AlexanderPolynomial &alexander,
+    const JonesPolynomial &jones,
+    int jonesLimit)
+{
+    KnotDecomposition result;
+
+    if (!alexander.valid)
+        return result;
+
+    // the unknot: the polynomials must say so too
+    auto unknot = [&](UnknotProof proof, int crossings)
+    {
+        KnotDecomposition found;
+
+        if (isOne(alexander) && (!jones.valid || isOne(jones)))
+        {
+            found.valid = true;
+            found.unknot = proof;
+            found.diagramCrossings = crossings;
+        }
+
+        return found;
+    };
+
+    struct Cut
+    {
+        int diagram = 0;
+        DiagramPieces pieces;
+
+        // pieces that are alternating or of one sign, and all crossings
+        int provable = 0;
+        int crossings = 0;
+    };
+
+    std::vector<Cut> cuts;
+
+    // the projections with the fewest crossings
+    for (int d = 0; d < std::min<int>(diagrams.size(), 16); ++d)
+    {
+        const QVector<CrossingInfo> &diagram = diagrams.at(d);
+
+        if (diagram.size() > 60)
+            break;
+
+        Cut cut;
+
+        cut.diagram = d;
+        cutIntoPieces(gaussCode(diagram), diagram.size(), cut.pieces);
+
+        if (cut.pieces.pieces.empty())
+        {
+            return unknot(
+                cut.pieces.monotone ? UnknotProof::Descending : UnknotProof::Untangled,
+                diagram.size());
+        }
+
+        for (const GaussCode &piece : cut.pieces.pieces)
+        {
+            cut.crossings += static_cast<int>(piece.size() / 2);
+
+            if (isAlternating(piece) || commonSign(piece, diagram) != 0)
+                ++cut.provable;
+        }
+
+        cuts.push_back(std::move(cut));
+    }
+
+    // most pieces, then most that can be proved prime, then fewest crossings
+    std::stable_sort(
+        cuts.begin(),
+        cuts.end(),
+        [](const Cut &a, const Cut &b)
+        {
+            if (a.pieces.pieces.size() != b.pieces.pieces.size())
+                return a.pieces.pieces.size() > b.pieces.pieces.size();
+
+            if (a.provable != b.provable)
+                return a.provable > b.provable;
+
+            return a.crossings < b.crossings;
+        });
+
+    // The polynomials of the pieces of the best few: a piece can still be
+    // the unknot.
+    struct Scored
+    {
+        KnotDecomposition decomposition;
+        QVector<QVector<CrossingInfo>> pieces;
+        std::array<int, 4> score{};
+    };
+
+    bool found = false;
+    Scored best;
+
+    for (size_t i = 0; i < std::min<size_t>(cuts.size(), 3); ++i)
+    {
+        const Cut &cut = cuts[i];
+        const QVector<CrossingInfo> &diagram = diagrams.at(cut.diagram);
+
+        Scored scored;
+
+        scored.decomposition.valid = true;
+        scored.decomposition.diagramCrossings = diagram.size();
+
+        bool failed = false;
+        int proved = 0;
+        int uncertain = 0;
+
+        for (const GaussCode &code : cut.pieces.pieces)
+        {
+            const QVector<CrossingInfo> piece = pieceCrossings(code, diagram);
+
+            KnotFactor factor;
+
+            factor.crossings = piece.size();
+            factor.alexander = pieceAlexander(piece);
+
+            if (!factor.alexander.valid)
+            {
+                failed = true;
+                break;
+            }
+
+            if (isOne(factor.alexander))
+            {
+                factor.jones = pieceJones(piece, jonesLimit);
+
+                // V = 1 with at most 24 crossings: the unknot
+                if (isOne(factor.jones))
+                    continue;
+
+                factor.knotted = factor.jones.valid;
+            }
+
+            if (factor.knotted)
+            {
+                if (isAlternating(code))
+                    factor.prime = PrimeProof::Alternating;
+                else if (commonSign(code, diagram) != 0)
+                    factor.prime = PrimeProof::Positive;
+
+                if (factor.prime != PrimeProof::None)
+                    ++proved;
+            }
+            else
+            {
+                ++uncertain;
+            }
+
+            scored.decomposition.factors.push_back(factor);
+            scored.pieces.push_back(piece);
+        }
+
+        if (failed)
+            continue;
+
+        // every piece has V = 1
+        if (scored.decomposition.factors.isEmpty())
+            return unknot(UnknotProof::JonesOne, diagram.size());
+
+        scored.score = {scored.decomposition.knottedCount(), proved, -uncertain,
+                        -cut.crossings};
+
+        if (!found || scored.score > best.score)
+        {
+            found = true;
+            best = scored;
+        }
+    }
+
+    if (!found)
+        return result;
+
+    // the Jones polynomials of the knotted pieces not computed yet
+    for (int i = 0; i < best.decomposition.factors.size(); ++i)
+    {
+        KnotFactor &factor = best.decomposition.factors[i];
+
+        if (!factor.jones.valid && factor.knotted)
+            factor.jones = pieceJones(best.pieces.at(i), jonesLimit);
+    }
+
+    // the check: the knot's polynomials are the products of the pieces'
+    std::map<int, long long> alexanderProduct = {{0, 1}};
+    JonesPolynomial jonesProduct = makeJones({{0, 1}});
+    bool jonesComplete = true;
+
+    for (const KnotFactor &factor : best.decomposition.factors)
+    {
+        alexanderProduct = multiplyTerms(alexanderProduct, termsOf(factor.alexander));
+
+        if (factor.jones.valid)
+            jonesProduct = multiplyJones(jonesProduct, factor.jones);
+        else
+            jonesComplete = false;
+    }
+
+    std::map<int, long long> nonzero;
+
+    for (const auto &term : alexanderProduct)
+    {
+        if (term.second != 0)
+            nonzero.insert(term);
+    }
+
+    if (nonzero != termsOf(alexander))
+        return result;
+
+    if (jones.valid && jonesComplete && !(jonesProduct == jones))
+        return result;
+
+    return best.decomposition;
+}
+
+// The prime table knots a piece can be. For a reduced alternating piece
+// only alternating knots with exactly its crossings (Kauffman, Murasugi,
+// Thistlethwaite), otherwise those with at most its crossings.
+QVector<KnotTableEntry> primeCandidates(const KnotFactor &factor, QStringList &variants)
+{
+    QVector<KnotTableEntry> result;
+
+    const auto found = alexanderIndex().find(symmetricCoefficients(factor.alexander));
+
+    if (found == alexanderIndex().end())
+        return result;
+
+    const KnotTable &table = KnotTable::instance();
+
+    for (const int index : found->second)
+    {
+        const KnotTableRecord &record = table.at(index);
+
+        if (record.crossings > factor.crossings)
+            continue;
+
+        if (factor.prime == PrimeProof::Alternating &&
+            (record.crossings != factor.crossings || !record.alternating))
+        {
+            continue;
+        }
+
+        const KnotTableEntry entry = primeEntry(index);
+        const JonesFit fit = fitJones(entry, factor.jones);
+
+        if (!fit.fits)
+            continue;
+
+        result.push_back(entry);
+        variants << fit.variant;
+    }
+
+    return result;
+}
+
+// "trefoil knot 3₁", "knot 9₁₂", with a variant such as "right-handed".
+QString plainName(const KnotTableEntry &entry, const QString &variant)
+{
+    const QString knot =
+        entry.name.isEmpty()
+            ? knotTr("knot %1").arg(entry.notation)
+            : QStringLiteral("%1 %2").arg(entry.name, entry.notation);
+
+    if (variant.isEmpty())
+        return knot;
+
+    return knotTr("%1 %2").arg(variant, knot);
+}
+
+QString primeReason(const KnotFactor &factor)
+{
+    if (factor.prime == PrimeProof::Alternating)
+    {
+        return knotTr("its reduced alternating diagram with %1 crossings cannot be "
+                      "cut, so the knot is prime (Menasco)")
+            .arg(factor.crossings);
+    }
+
+    return knotTr("all crossings of its diagram have the same sign and it cannot "
+                  "be cut, so the knot is prime (Ozawa)");
+}
+
+// The name of a piece proved prime; empty where the table should have had
+// it but does not.
+QString identifyPrime(const KnotFactor &factor)
+{
+    QStringList variants;
+
+    const QVector<KnotTableEntry> candidates = primeCandidates(factor, variants);
+    const bool alternating = factor.prime == PrimeProof::Alternating;
+    const QString reason = primeReason(factor);
+
+    // the table holds every prime knot with up to 13 crossings
+    if (candidates.size() == 1 && factor.crossings <= 13)
+    {
+        return (alternating
+                    ? knotTr("The %1, proved (%2; no other alternating knot with %3 "
+                             "crossings has its polynomials)")
+                    : knotTr("The %1, proved (%2; no other prime knot with up to %3 "
+                             "crossings has its polynomials)"))
+            .arg(plainName(candidates.first(), variants.first()), reason)
+            .arg(factor.crossings);
+    }
+
+    if (candidates.isEmpty())
+    {
+        if (factor.crossings <= 13)
+            return QString();
+
+        if (alternating)
+        {
+            return knotTr("A prime alternating knot with %1 crossings, proved (%2; "
+                          "the table ends at 13 crossings)")
+                .arg(factor.crossings)
+                .arg(reason);
+        }
+
+        return knotTr("A prime knot with more than 13 crossings, proved (%1; no "
+                      "prime knot with up to 13 crossings has its polynomials)")
+            .arg(reason);
+    }
+
+    // prime for certain, but its name is not
+    QString names;
+
+    if (candidates.size() == 1)
+    {
+        names = plainName(candidates.first(), variants.first());
+    }
+    else
+    {
+        QStringList notations;
+
+        for (const KnotTableEntry &entry : candidates)
+            notations << entry.notation;
+
+        names = candidates.size() <= 3
+                    ? knotTr("one of %1").arg(notations.join(knotTr(" or ")))
+                    : knotTr("one of %1 knots, the simplest %2")
+                          .arg(candidates.size())
+                          .arg(notations.mid(0, 3).join(QStringLiteral(", ")));
+    }
+
+    return knotTr("A prime knot, probably %1 (proved prime: %2)").arg(names, reason);
+}
+
+// A knot whose diagram is cut into two or more knotted pieces.
+QString identifySum(const KnotDecomposition &decomposition)
+{
+    struct Part
+    {
+        QString text;
+        int crossings = 0;
+        const KnotFactor *factor = nullptr;
+        QVector<KnotTableEntry> candidates;
+    };
+
+    QVector<Part> parts;
+
+    bool certain = true;
+    int knotted = 0;
+
+    for (const KnotFactor &factor : decomposition.factors)
+    {
+        Part part;
+
+        part.factor = &factor;
+        part.crossings = factor.crossings;
+
+        if (!factor.knotted)
+        {
+            part.text = knotTr("[the unknot or a knot with Δ = 1]");
+            certain = false;
+            parts.push_back(part);
+            continue;
+        }
+
+        ++knotted;
+
+        if (factor.prime != PrimeProof::None)
+        {
+            QStringList variants;
+            part.candidates = primeCandidates(factor, variants);
+        }
+        else
+        {
+            // a piece not proved prime may hide a sum as well
+            for (const KnotTableEntry &entry :
+                 knotsWithAlexanderPolynomial(factor.alexander, factor.crossings))
+            {
+                if (entry.crossingNumber <= factor.crossings &&
+                    fitJones(entry, factor.jones).fits)
+                {
+                    part.candidates.push_back(entry);
+                }
+            }
+        }
+
+        certain = certain && factor.prime != PrimeProof::None &&
+                  part.candidates.size() == 1 && factor.crossings <= 13;
+
+        if (!part.candidates.isEmpty())
+            part.crossings = part.candidates.first().crossingNumber;
+
+        if (part.candidates.size() == 1)
+        {
+            part.text = part.candidates.first().notation;
+        }
+        else if (part.candidates.isEmpty())
+        {
+            part.text = factor.prime != PrimeProof::None && factor.crossings > 13
+                            ? knotTr("[a prime knot with more than 13 crossings]")
+                            : knotTr("[a knot not in the table]");
+        }
+        else if (part.candidates.size() <= 3)
+        {
+            QStringList notations;
+
+            for (const KnotTableEntry &entry : part.candidates)
+                notations << entry.notation;
+
+            part.text = QStringLiteral("[%1]").arg(notations.join(knotTr(" or ")));
+        }
+        else
+        {
+            part.text = knotTr("[one of %1 knots]").arg(part.candidates.size());
+        }
+
+        parts.push_back(part);
+    }
+
+    // the simplest summand first
+    std::stable_sort(
+        parts.begin(),
+        parts.end(),
+        [](const Part &a, const Part &b)
+        {
+            if (a.crossings != b.crossings)
+                return a.crossings < b.crossings;
+
+            // then in table order, as connected sums are listed
+            const int ia = a.candidates.size() == 1 ? a.candidates.first().tableIndex : -1;
+            const int ib = b.candidates.size() == 1 ? b.candidates.first().tableIndex : -1;
+
+            return ia < ib;
+        });
+
+    QStringList texts;
+
+    for (const Part &part : parts)
+        texts << part.text;
+
+    const QString sum = texts.join(QStringLiteral(" # "));
+
+    const QString cut =
+        knotTr("a circle cuts its diagram into %1 knotted pieces").arg(knotted);
+
+    if (!certain)
+        return knotTr("A composite knot, probably %1 (proved composite: %2)").arg(sum, cut);
+
+    // two trefoils: of the same handedness the granny knot, of opposite
+    // handedness the square knot
+    if (parts.size() == 2 &&
+        parts.at(0).candidates.first().tableIndex ==
+            parts.at(1).candidates.first().tableIndex &&
+        KnotTable::instance().at(parts.at(0).candidates.first().tableIndex).name ==
+            QLatin1String("3_1") &&
+        parts.at(0).factor->jones.valid && parts.at(1).factor->jones.valid)
+    {
+        const JonesPolynomial &a = parts.at(0).factor->jones;
+        const JonesPolynomial &b = parts.at(1).factor->jones;
+
+        if (a == b)
+            return knotTr("The granny knot %1, proved (%2: two trefoils of the same handedness)").arg(sum, cut);
+
+        if (a == b.mirrored())
+            return knotTr("The square knot %1, proved (%2: two trefoils of opposite handedness)").arg(sum, cut);
+    }
+
+    return knotTr("The composite knot %1, proved (%2, each proved prime and the "
+                  "only knot in the table with its polynomials)")
+        .arg(sum, cut);
+}
+
+} // namespace
+
+KnotAnalysis analyseKnot(
+    const QVector<Vec3> &curve,
+    int jonesLimit)
+{
+    KnotAnalysis analysis;
+
+    QString error;
+
+    const QVector<QVector<CrossingInfo>> diagrams = cleanDiagrams(curve, error);
+
+    analysis.alexander = alexanderFromDiagrams(diagrams, error, 80);
+    analysis.jones = jonesFromDiagrams(diagrams, error, jonesLimit);
+    analysis.decomposition =
+        decomposeDiagrams(diagrams, analysis.alexander, analysis.jones, jonesLimit);
+
+    // too large for the state sum as a whole, but not piece by piece: V of
+    // a connected sum is the product of its summands' (and V = 1 for the
+    // unknot)
+    const KnotDecomposition &decomposition = analysis.decomposition;
+
+    if (!analysis.jones.valid && decomposition.valid)
+    {
+        JonesPolynomial product = makeJones({{0, 1}});
+        int crossings = 0;
+        bool complete = true;
+
+        for (const KnotFactor &factor : decomposition.factors)
+        {
+            if (!factor.jones.valid)
+            {
+                complete = false;
+                break;
+            }
+
+            product = multiplyJones(product, factor.jones);
+            crossings += factor.crossings;
+        }
+
+        if (complete && jonesLooksValid(product))
+        {
+            product.diagramCrossings = crossings;
+
+            analysis.jones = product;
+            analysis.jonesFromPieces = true;
+        }
+    }
+
+    return analysis;
+}
+
+QString identifyKnot(
+    const AlexanderPolynomial &polynomial,
+    const JonesPolynomial &jones,
+    const KnotDecomposition &decomposition)
+{
+    if (!polynomial.valid)
+        return QString();
+
+    if (!decomposition.valid)
+        return identifyKnot(polynomial, jones);
+
+    const KnotTable &table = KnotTable::instance();
+
+    if (!table.isLoaded())
+        return table.error();
+
+    switch (decomposition.unknot)
+    {
+    case UnknotProof::Untangled:
+        return knotTr("The unknot, proved (Reidemeister moves remove every crossing "
+                      "of its diagram)");
+
+    case UnknotProof::Descending:
+        return knotTr("The unknot, proved (after Reidemeister moves its diagram is "
+                      "descending)");
+
+    case UnknotProof::JonesOne:
+        return knotTr("The unknot, proved (its Jones polynomial is 1, and no "
+                      "other knot with up to 24 crossings has that)");
+
+    case UnknotProof::None:
+        break;
+    }
+
+    const int knotted = decomposition.knottedCount();
+    const int uncertain = decomposition.factors.size() - knotted;
+
+    if (knotted >= 2)
+        return capitalised(identifySum(decomposition));
+
+    if (knotted == 1 && uncertain == 0)
+    {
+        const KnotFactor &factor = decomposition.factors.first();
+
+        if (factor.prime != PrimeProof::None)
+        {
+            const QString name = identifyPrime(factor);
+
+            if (!name.isEmpty())
+                return capitalised(name);
+        }
+
+        // The other pieces are the unknot: the piece's polynomials are the
+        // knot's, and its crossings bound the knot's crossing number.
+        const JonesPolynomial &v = factor.jones.valid ? factor.jones : jones;
+
+        int bound = factor.crossings;
+
+        if (v.valid && v.diagramCrossings >= 0)
+            bound = std::min(bound, v.diagramCrossings);
+
+        return capitalised(identifyFromPolynomials(factor.alexander, v, bound));
+    }
+
+    // a piece that may or may not be the unknot
+    return identifyKnot(polynomial, jones);
 }
 
 void colorMeshByStrandHighlight(
